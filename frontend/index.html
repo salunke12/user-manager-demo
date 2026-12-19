@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Manager</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      background: #f6f8fa;
+      color: #1f2328;
+    }
+    h1 { margin-bottom: 0.25rem; }
+    .card {
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    .row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-top: 0.5rem;
+    }
+    input {
+      padding: 0.5rem;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      flex: 1;
+      min-width: 140px;
+    }
+    button {
+      padding: 0.5rem 0.9rem;
+      border: none;
+      border-radius: 6px;
+      background: #0969da;
+      color: #fff;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    button.danger { background: #cf222e; }
+    button.secondary { background: #57606a; }
+    #status {
+      padding: 0.6rem 0.8rem;
+      border-radius: 6px;
+      margin-bottom: 1rem;
+      display: none;
+      font-size: 0.95rem;
+    }
+    .ok { background: #dafbe1; color: #116329; display: block !important; }
+    .err { background: #ffebe9; color: #82071e; display: block !important; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 0.5rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.5rem;
+      border-bottom: 1px solid #e1e4e8;
+    }
+  </style>
+</head>
+<body>
+  <h1>User Manager</h1>
+  <p>Frontend on GitHub Pages &rarr; FastAPI Backend on Render</p>
+
+  <div id="status"></div>
+
+  <!-- Add User -->
+  <div class="card">
+    <strong>Add User</strong>
+    <div class="row">
+      <input id="addId" placeholder="User ID (e.g. 3)" />
+      <input id="addName" placeholder="Name (e.g. Charlie)" />
+      <button onclick="addUser()">Add</button>
+    </div>
+  </div>
+
+  <!-- Update User -->
+  <div class="card">
+    <strong>Update User</strong>
+    <div class="row">
+      <input id="updId" placeholder="User ID" />
+      <input id="updName" placeholder="New Name" />
+      <button onclick="updateUser()">Update</button>
+    </div>
+  </div>
+
+  <!-- Fetch / Delete by ID -->
+  <div class="card">
+    <strong>Fetch or Delete User by ID</strong>
+    <div class="row">
+      <input id="lookupId" placeholder="User ID" />
+      <button class="secondary" onclick="fetchUserById()">Fetch</button>
+      <button class="danger" onclick="deleteUser()">Delete</button>
+    </div>
+    <p id="singleResult" style="margin-bottom:0; color:#57606a;"></p>
+  </div>
+
+  <!-- All Users -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <strong>All Users</strong>
+      <button class="secondary" onclick="loadUsers()">Refresh</button>
+    </div>
+    <table>
+      <thead>
+        <tr><th>User ID</th><th>Name</th></tr>
+      </thead>
+      <tbody id="usersTable"></tbody>
+    </table>
+  </div>
+
+  <script>
+    // Replace this with your live Render URL (no trailing slash)
+    // const API_BASE = "https://YOUR-RENDER-SERVICE.onrender.com";
+    const API_BASE = "http://127.0.0.1:8000";
+    function showStatus(msg, isError = false) {
+      const el = document.getElementById("status");
+      el.textContent = msg;
+      el.className = isError ? "err" : "ok";
+    }
+
+    async function loadUsers() {
+      try {
+        const res = await fetch(`${API_BASE}/users`);
+        if (!res.ok) throw new Error("Failed to fetch users");
+        const data = await res.json();
+        const tbody = document.getElementById("usersTable");
+        tbody.innerHTML = data.length
+          ? data.map(u => `<tr><td>${escapeHtml(u.user_id)}</td><td>${escapeHtml(u.name)}</td></tr>`).join("")
+          : `<tr><td colspan="2">No users found.</td></tr>`;
+      } catch (err) {
+        showStatus(err.message, true);
+      }
+    }
+
+    async function addUser() {
+      const user_id = document.getElementById("addId").value.trim();
+      const name = document.getElementById("addName").value.trim();
+      try {
+        const res = await fetch(`${API_BASE}/users`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id, name }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not add user");
+        showStatus(`Added user ${data.user_id}: ${data.name}`);
+        document.getElementById("addId").value = "";
+        document.getElementById("addName").value = "";
+        loadUsers();
+      } catch (err) {
+        showStatus(err.message, true);
+      }
+    }
+
+    async function updateUser() {
+      const user_id = document.getElementById("updId").value.trim();
+      const name = document.getElementById("updName").value.trim();
+      if (!user_id) return showStatus("Enter a User ID to update", true);
+      try {
+        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(user_id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not update user");
+        showStatus(`Updated user ${data.user_id} to ${data.name}`);
+        loadUsers();
+      } catch (err) {
+        showStatus(err.message, true);
+      }
+    }
+
+    async function fetchUserById() {
+      const user_id = document.getElementById("lookupId").value.trim();
+      const out = document.getElementById("singleResult");
+      if (!user_id) return showStatus("Enter a User ID to fetch", true);
+      try {
+        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(user_id)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "User not found");
+        out.textContent = `Found → ID: ${data.user_id}, Name: ${data.name}`;
+        showStatus(`Fetched user ${data.user_id}`);
+      } catch (err) {
+        out.textContent = "";
+        showStatus(err.message, true);
+      }
+    }
+
+    async function deleteUser() {
+      const user_id = document.getElementById("lookupId").value.trim();
+      if (!user_id) return showStatus("Enter a User ID to delete", true);
+      try {
+        const res = await fetch(`${API_BASE}/users/${encodeURIComponent(user_id)}`, {
+          method: "DELETE",
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not delete user");
+        document.getElementById("singleResult").textContent = "";
+        showStatus(`Deleted user ${data.deleted.user_id} (${data.deleted.name})`);
+        loadUsers();
+      } catch (err) {
+        showStatus(err.message, true);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]
+      ));
+    }
+
+    // Load users on page open
+    loadUsers();
+  </script>
+</body>
+</html>
