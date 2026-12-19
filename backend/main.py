@@ -1,85 +1,109 @@
+import sqlite3
+from pathlib import Path
+from typing import Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Dict
 
-app = FastAPI(title="Simple User API")
+DB_PATH = Path(__file__).resolve().parent / "users.db"
 
-# Configure CORS so GitHub Pages can call this API
+app = FastAPI()
+
 app.add_middleware(
     CORSMiddleware,
-    # Replace "*" with ["https://YOUR_USERNAME.github.io"] in production
-    allow_origins=["*"],
+    allow_origins=["*"],  # tighten to https://salunke12.github.io after testing
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# In-memory store: { user_id: name }
-# Note: Data resets whenever Render restarts or spins down on the free tier.
-users: Dict[str, str] = {
-    "1": "Alice",
-    "2": "Bob",
-}
+
+def get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
 
 
 class UserCreate(BaseModel):
-    user_id: str
     name: str
+    email: str
 
 
 class UserUpdate(BaseModel):
-    name: str
+    name: Optional[str] = None
+    email: Optional[str] = None
 
 
 @app.get("/")
-def root():
+def health():
     return {"status": "ok", "message": "User API is running"}
 
 
-# Get all users
 @app.get("/users")
-def get_all_users():
-    return [{"user_id": uid, "name": name} for uid, name in users.items()]
+def list_users():
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, name, email FROM users ORDER BY id ASC"
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
-# Fetch a single user by ID
-@app.get("/users/{user_id}")
-def get_user(user_id: str):
-    if user_id not in users:
-        raise HTTPException(status_code=404, detail="User not found")
-    return {"user_id": user_id, "name": users[user_id]}
-
-
-# Add a new user
 @app.post("/users", status_code=201)
 def create_user(user: UserCreate):
-    uid = user.user_id.strip()
-    name = user.name.strip()
-    if not uid or not name:
-        raise HTTPException(status_code=400, detail="user_id and name are required")
-    if uid in users:
-        raise HTTPException(status_code=409, detail="User ID already exists")
-    users[uid] = name
-    return {"user_id": uid, "name": name}
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO users (name, email) VALUES (?, ?)",
+            (user.name, user.email),
+        )
+        conn.commit()
+        user_id = cur.lastrowid
+    return {"id": user_id, "name": user.name, "email": user.email}
 
 
-# Update an existing user's name
 @app.put("/users/{user_id}")
-def update_user(user_id: str, payload: UserUpdate):
-    if user_id not in users:
-        raise HTTPException(status_code=404, detail="User not found")
-    name = payload.name.strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="name is required")
-    users[user_id] = name
-    return {"user_id": user_id, "name": name}
+def update_user(user_id: int, user: UserUpdate):
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id, name, email FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        new_name = user.name if user.name is not None else existing["name"]
+        new_email = user.email if user.email is not None else existing["email"]
+
+        conn.execute(
+            "UPDATE users SET name = ?, email = ? WHERE id = ?",
+            (new_name, new_email, user_id),
+        )
+        conn.commit()
+    return {"id": user_id, "name": new_name, "email": new_email}
 
 
-# Delete a user
 @app.delete("/users/{user_id}")
-def delete_user(user_id: str):
-    if user_id not in users:
-        raise HTTPException(status_code=404, detail="User not found")
-    deleted_name = users.pop(user_id)
-    return {"deleted": {"user_id": user_id, "name": deleted_name}}
+def delete_user(user_id: int):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="User not found")
+    return {"deleted": user_id}
